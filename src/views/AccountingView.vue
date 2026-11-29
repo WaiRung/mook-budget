@@ -60,57 +60,6 @@
         </div>
       </section>
 
-      <div class="toolbar">
-        <div class="toolbar-title">
-          <span class="eyebrow">ภาพรวม</span>
-          <h2>ตารางงบประมาณ</h2>
-        </div>
-        <label class="sheet-picker">
-          <span>ชีต</span>
-          <select v-model="selectedSheetName">
-            <option v-for="sheet in sheets" :key="sheet.name" :value="sheet.name">{{ sheet.name }}</option>
-          </select>
-        </label>
-      </div>
-
-      <section class="table-tabs" aria-label="เลือกตาราง">
-        <article
-          v-for="table in selectedSheet.tables"
-          :key="table.id"
-          :class="['table-tab', { active: table.id === selectedTable.id }]"
-        >
-          <button type="button" class="table-tab-main" @click="selectTable(table.id)">
-            <span class="table-number">{{ table.number }}</span>
-            <span class="table-copy">
-              <strong>{{ table.title }}</strong>
-              <small>{{ table.items.length }} รายการ · สุทธิ {{ money(tableBudget(table)) }} · เงินยืม {{ money(tableLoanAmount(table)) }}<template v-if="table.summary.percentage !== null"> · {{ percent(table.summary.percentage) }}</template></small>
-            </span>
-            <span :class="['table-balance', { negative: tableAvailableRemaining(table) < 0 }]">
-              <strong>{{ money(tableAvailableRemaining(table)) }}</strong>
-              <small>พร้อมใช้</small>
-            </span>
-          </button>
-          <span class="table-period-summary" :style="{ gridTemplateColumns: `repeat(${Math.max(1, table.summary.periods.length)}, minmax(0, 1fr))` }">
-            <label
-              v-for="(amount, index) in table.summary.periods"
-              :key="index"
-              :class="['table-period', { received: isPeriodReceived(table, index) }]"
-            >
-              <span class="period-state">
-                <input
-                  type="checkbox"
-                  :checked="isPeriodReceived(table, index)"
-                  @change="setPeriodReceived(table, index, ($event.target as HTMLInputElement).checked)"
-                />
-                <small>{{ isPeriodReceived(table, index) ? 'ได้รับแล้ว' : 'ยังไม่ได้รับ' }}</small>
-              </span>
-              <small>{{ table.items[0]?.periods[index]?.name || `งวดที่ ${index + 1}` }}</small>
-              <strong>{{ money(amount) }}</strong>
-            </label>
-          </span>
-        </article>
-      </section>
-
       <section class="loan-panel" aria-labelledby="loan-heading">
         <div class="loan-heading">
           <div>
@@ -171,6 +120,57 @@
             <button type="button" :disabled="loanSpent(loan.id) > 0" @click="deleteLoan(loan.id)">ลบ</button>
           </article>
         </div>
+      </section>
+
+      <div class="toolbar">
+        <div class="toolbar-title">
+          <span class="eyebrow">ภาพรวม</span>
+          <h2>ตารางงบประมาณ</h2>
+        </div>
+        <label class="sheet-picker">
+          <span>ชีต</span>
+          <select v-model="selectedSheetName">
+            <option v-for="sheet in sheets" :key="sheet.name" :value="sheet.name">{{ sheet.name }}</option>
+          </select>
+        </label>
+      </div>
+
+      <section class="table-tabs" aria-label="เลือกตาราง">
+        <article
+          v-for="table in selectedSheet.tables"
+          :key="table.id"
+          :class="['table-tab', { active: table.id === selectedTable.id }]"
+        >
+          <button type="button" class="table-tab-main" @click="selectTable(table.id)">
+            <span class="table-number">{{ table.number }}</span>
+            <span class="table-copy">
+              <strong>{{ table.title }}</strong>
+              <small>{{ table.items.length }} รายการ · สุทธิ {{ money(tableBudget(table)) }} · เงินยืม {{ money(tableLoanAmount(table)) }}<template v-if="table.summary.percentage !== null"> · {{ percent(table.summary.percentage) }}</template></small>
+            </span>
+            <span :class="['table-balance', { negative: tableAvailableRemaining(table) < 0 }]">
+              <strong>{{ money(tableAvailableRemaining(table)) }}</strong>
+              <small>พร้อมใช้</small>
+            </span>
+          </button>
+          <span class="table-period-summary" :style="{ gridTemplateColumns: `repeat(${Math.max(1, table.summary.periods.length)}, minmax(0, 1fr))` }">
+            <label
+              v-for="(amount, index) in table.summary.periods"
+              :key="index"
+              :class="['table-period', { received: isPeriodReceived(table, index) }]"
+            >
+              <span class="period-state">
+                <input
+                  type="checkbox"
+                  :checked="isPeriodReceived(table, index)"
+                  @change="setPeriodReceived(table, index, ($event.target as HTMLInputElement).checked)"
+                />
+                <small>{{ isPeriodReceived(table, index) ? 'ได้รับแล้ว' : 'ยังไม่ได้รับ' }}</small>
+              </span>
+              <small>{{ table.items[0]?.periods[index]?.name || `งวดที่ ${index + 1}` }}</small>
+              <strong>{{ money(amount) }}</strong>
+            </label>
+          </span>
+        </article>
       </section>
 
       <section class="content-grid">
