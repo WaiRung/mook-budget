@@ -39,10 +39,32 @@ export interface BudgetSheet {
   projectSummary: BudgetSummary | null;
 }
 
+export type FundingSource = 'actual' | 'loan';
+
+export interface BudgetLoanAllocation {
+  tableId: string;
+  itemIds: string[];
+  amount: number;
+}
+
+export interface BudgetLoan {
+  id: string;
+  allocations: BudgetLoanAllocation[];
+  amount: number;
+  note: string;
+  createdAt: string;
+  // Backward compatibility for loans created by earlier app versions.
+  tableId?: string;
+  itemIds?: string[];
+}
+
 export interface ExpenseTransaction {
   id: string;
   itemId: string;
   amount: number;
   details: string[];
+  fundingSource: FundingSource;
+  loanId?: string;
+  loanTableId?: string;
   createdAt: string;
 }

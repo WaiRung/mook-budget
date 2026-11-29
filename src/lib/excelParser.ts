@@ -19,6 +19,126 @@ const textFrom = (value: unknown): string => {
 const findColumn = (row: ExcelRow, expected: string) =>
   row.findIndex((cell) => normalize(cell) === expected)
 
+const hasAmount = (value: unknown) =>
+  typeof value === 'number' ? Number.isFinite(value) : /^-?[\d,]+(?:\.\d+)?$/.test(normalize(value))
+
+const headingLevel = (name: string): number | null => {
+  const numbered = name.match(/^(\d+(?:\.\d+)*)(?:\.\s*|\s+)/)
+  if (numbered) return numbered[1]!.split('.').length
+  if (/^\d+\)/.test(name) || /^[-–]/.test(name)) return 100
+  return null
+}
+
+function parseSimpleBudgetSheet(name: string, rows: ExcelRow[], headerIndex: number, nameColumn: number, amountColumn: number): BudgetSheet | null {
+  const header = rows[headerIndex] ?? []
+  const periodColumns = header.flatMap((cell, column) =>
+    /^งวดที่\s*\d+/.test(textFrom(cell)) ? [column] : [],
+  )
+  const summaryIndex = rows.findIndex((row, index) =>
+    index > headerIndex && /^รวม(?:\s|งบประมาณ|ทั้งหมด|$)/.test(textFrom(row[nameColumn])),
+  )
+  const end = summaryIndex < 0 ? rows.length : summaryIndex
+  const data = rows.slice(headerIndex + 1, end).flatMap((row, offset) => {
+    const title = textFrom(row[nameColumn])
+    return title ? [{ row, index: headerIndex + 1 + offset, title, level: headingLevel(title) }] : []
+  })
+  if (!data.length) return null
+
+  const usesNamedCategories = data.some(({ title }) => /^งบ(?:บุคลากร|ดำเนินงาน)(?:\s|$)/.test(title))
+    && data[0]!.level === null
+  const categoryStarts: number[] = []
+  let lastCategoryNumber = 0
+  let numberingRestarted = false
+  data.forEach((entry, index) => {
+    if (usesNamedCategories) {
+      if (/^งบ(?:บุคลากร|ดำเนินงาน)(?:\s|$)/.test(entry.title)) categoryStarts.push(index)
+    } else if (entry.level === 1 && !numberingRestarted) {
+      const number = Number.parseInt(entry.title, 10)
+      if (number <= lastCategoryNumber) {
+        numberingRestarted = true
+      } else {
+        categoryStarts.push(index)
+        lastCategoryNumber = number
+      }
+    }
+  })
+  if (!categoryStarts.length || categoryStarts[0] !== 0) return null
+
+  const tables: BudgetTable[] = categoryStarts.map((start, tableIndex) => {
+    const category = data[start]!
+    const entries = data.slice(start + 1, categoryStarts[tableIndex + 1] ?? data.length)
+    const items: BudgetItem[] = entries.flatMap((entry, index) => {
+      if (!hasAmount(entry.row[amountColumn])) return []
+      const next = entries[index + 1]
+      const isParent = next && (
+        (entry.level !== null && entry.level < 100 && (next.level === null || next.level > entry.level))
+        || (entry.level === null && next.level === 100)
+      )
+      if (isParent) return []
+      const amount = numberFrom(entry.row[amountColumn])
+      return [{
+        id: `${name}:${entry.index + 1}`,
+        rowNumber: entry.index + 1,
+        name: entry.title,
+        detail: '',
+        amount,
+        total: amount,
+        percentage: null,
+        periods: periodColumns.map((column) => ({
+          column,
+          name: textFrom(header[column]),
+          detail: '',
+          amount: numberFrom(entry.row[column]),
+        })),
+      }]
+    })
+    if (!items.length && hasAmount(category.row[amountColumn])) {
+      const amount = numberFrom(category.row[amountColumn])
+      items.push({
+        id: `${name}:${category.index + 1}`,
+        rowNumber: category.index + 1,
+        name: category.title,
+        detail: '',
+        amount,
+        total: amount,
+        percentage: null,
+        periods: periodColumns.map((column) => ({
+          column,
+          name: textFrom(header[column]),
+          detail: '',
+          amount: numberFrom(category.row[column]),
+        })),
+      })
+    }
+    const amount = hasAmount(category.row[amountColumn])
+      ? numberFrom(category.row[amountColumn])
+      : items.reduce((sum, item) => sum + item.amount, 0)
+    const periods = periodColumns.map((column, index) =>
+      hasAmount(category.row[column])
+        ? numberFrom(category.row[column])
+        : items.reduce((sum, item) => sum + (item.periods[index]?.amount ?? 0), 0),
+    )
+    return {
+      id: `${name}:table:${category.index + 1}`,
+      number: tableIndex + 1,
+      title: category.title,
+      firstRow: category.index + 1,
+      items,
+      summary: { name: category.title, amount, total: amount, percentage: null, periods },
+    }
+  })
+
+  const summaryRow = summaryIndex >= 0 ? rows[summaryIndex] : undefined
+  const projectSummary: BudgetSummary | null = summaryRow && hasAmount(summaryRow[amountColumn]) ? {
+    name: textFrom(summaryRow[nameColumn]),
+    amount: numberFrom(summaryRow[amountColumn]),
+    total: numberFrom(summaryRow[amountColumn]),
+    percentage: null,
+    periods: periodColumns.map((column) => numberFrom(summaryRow[column])),
+  } : null
+  return { name, tables, projectSummary }
+}
+
 export function parseBudgetSheet(name: string, rows: ExcelRow[]): BudgetSheet | null {
   let headerIndex = -1
   let nameColumn = -1
@@ -46,7 +166,17 @@ export function parseBudgetSheet(name: string, rows: ExcelRow[]): BudgetSheet | 
     }
   }
 
-  if (headerIndex < 0) return null
+  if (headerIndex < 0) {
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      const row = rows[rowIndex] ?? []
+      const foundName = findColumn(row, 'รายการ')
+      const foundAmount = row.findIndex((cell) => /^งบประมาณ.*\(บาท\)$/.test(textFrom(cell)))
+      if (foundName >= 0 && foundAmount > foundName) {
+        return parseSimpleBudgetSheet(name, rows, rowIndex, foundName, foundAmount)
+      }
+    }
+    return null
+  }
 
   const numberColumn = Math.max(0, nameColumn - 1)
   const header = rows[headerIndex] ?? []
