@@ -145,7 +145,7 @@
             <span class="table-number">{{ table.number }}</span>
             <span class="table-copy">
               <strong>{{ table.title }}</strong>
-              <small>{{ table.items.length }} รายการ · สุทธิ {{ money(tableBudget(table)) }} · เงินยืม {{ money(tableLoanAmount(table)) }}<template v-if="table.summary.percentage !== null"> · {{ percent(table.summary.percentage) }}</template></small>
+              <small>{{ table.items.filter(isItemVisible).length }} รายการ · สุทธิ {{ money(tableBudget(table)) }} · เงินยืม {{ money(tableLoanAmount(table)) }}<template v-if="table.summary.percentage !== null"> · {{ percent(table.summary.percentage) }}</template></small>
             </span>
             <span :class="['table-balance', { negative: tableAvailableRemaining(table) < 0 }]">
               <strong>{{ money(tableAvailableRemaining(table)) }}</strong>
@@ -154,7 +154,7 @@
           </button>
           <span class="table-period-summary" :style="{ gridTemplateColumns: `repeat(${Math.max(1, table.summary.periods.length)}, minmax(0, 1fr))` }">
             <label
-              v-for="(amount, index) in table.summary.periods"
+              v-for="(_amount, index) in table.summary.periods"
               :key="index"
               :class="['table-period', { received: isPeriodReceived(table, index) }]"
             >
@@ -167,7 +167,7 @@
                 <small>{{ isPeriodReceived(table, index) ? 'ได้รับแล้ว' : 'ยังไม่ได้รับ' }}</small>
               </span>
               <small>{{ table.items[0]?.periods[index]?.name || `งวดที่ ${index + 1}` }}</small>
-              <strong>{{ money(amount) }}</strong>
+              <strong>{{ money(tablePeriodBudget(table, index)) }}</strong>
             </label>
           </span>
         </article>
@@ -180,17 +180,16 @@
               <span class="eyebrow">ตาราง {{ selectedTable.number }}</span>
               <h2>{{ selectedTable.title }}</h2>
             </div>
-            <span class="item-count">{{ selectedTable.items.length }} รายการ</span>
+            <span class="item-count">{{ selectedTableItems.length }} รายการ</span>
           </div>
 
           <div class="item-list">
-            <button
-              v-for="item in selectedTable.items"
+            <article
+              v-for="item in selectedTableItems"
               :key="item.id"
-              type="button"
               :class="['item-card', { active: item.id === selectedItemId }]"
-              @click="selectedItemId = item.id"
             >
+              <button type="button" class="item-main" @click="selectedItemId = item.id">
               <span class="item-index">{{ item.rowNumber }}</span>
               <span class="item-copy">
                 <strong>{{ item.name }}</strong>
@@ -204,7 +203,9 @@
               <span class="progress-track" aria-hidden="true">
                 <span :style="{ width: `${Math.min(100, itemProgress(item))}%` }"></span>
               </span>
-            </button>
+              </button>
+              <button type="button" class="item-remove" :aria-label="`ลบ ${item.name}`" title="ลบรายการค่าใช้จ่าย" @click="removeBudgetItem(item)">×</button>
+            </article>
           </div>
 
           <div class="table-total">
@@ -336,6 +337,7 @@ const STORAGE_KEY = 'mook-budget:transactions:v1'
 const CACHE_KEY = 'mook-budget:workbook-cache:v1'
 const PERIODS_KEY = 'mook-budget:period-receipts:v1'
 const LOANS_KEY = 'mook-budget:loans:v1'
+const REMOVED_ITEMS_KEY = 'mook-budget:removed-items:v1'
 
 interface WorkbookCache {
   fileName: string
@@ -355,6 +357,7 @@ const error = ref('')
 const transactions = ref<ExpenseTransaction[]>(loadTransactions())
 const receivedPeriods = ref<Record<string, boolean>>(loadReceivedPeriods())
 const loans = ref<BudgetLoan[]>(loadLoans())
+const removedItems = ref<Record<string, true>>(loadRemovedItems())
 const transactionFundingSource = ref<FundingSource>('actual')
 const selectedLoanId = ref('')
 const loanAllocations = ref<Record<string, { amount: number | ''; itemIds: string[] }>>({})
@@ -366,9 +369,10 @@ const formMessage = ref('')
 
 const selectedSheet = computed(() => sheets.value.find((sheet) => sheet.name === selectedSheetName.value) ?? null)
 const selectedTable = computed(() => selectedSheet.value?.tables.find((table) => table.id === selectedTableId.value) ?? selectedSheet.value?.tables[0] ?? null)
-const selectedItem = computed(() => selectedTable.value?.items.find((item) => item.id === selectedItemId.value) ?? selectedTable.value?.items[0] ?? null)
-const currentItems = computed(() => selectedSheet.value?.tables.flatMap((table) => table.items) ?? [])
-const grossTotalBudget = computed(() => selectedSheet.value?.projectSummary?.amount || currentItems.value.reduce((sum, item) => sum + item.amount, 0))
+const selectedTableItems = computed(() => selectedTable.value?.items.filter(isItemVisible) ?? [])
+const selectedItem = computed(() => selectedTableItems.value.find((item) => item.id === selectedItemId.value) ?? selectedTableItems.value[0] ?? null)
+const currentItems = computed(() => selectedSheet.value?.tables.flatMap((table) => table.items.filter(isItemVisible)) ?? [])
+const grossTotalBudget = computed(() => currentItems.value.reduce((sum, item) => sum + item.amount, 0))
 const totalSpent = computed(() => currentItems.value.reduce((sum, item) => sum + itemSpent(item), 0))
 const sheetLoans = computed(() => loans.value.filter((loan) => loan.allocations.some((allocation) => selectedSheet.value?.tables.some((table) => table.id === allocation.tableId))))
 const totalLoanBudget = computed(() => sheetLoans.value.reduce((sum, loan) => sum + loan.amount, 0))
@@ -376,8 +380,8 @@ const totalLoanSpent = computed(() => sheetLoans.value.reduce((sum, loan) => sum
 const totalBudget = computed(() => grossTotalBudget.value - totalLoanBudget.value)
 const loanDraftTotal = computed(() => Object.values(loanAllocations.value).reduce((sum, allocation) => sum + Number(allocation.amount || 0), 0))
 const totalReceived = computed(() => selectedSheet.value?.tables.reduce((sheetTotal, table) =>
-  sheetTotal + table.summary.periods.reduce((tableTotal, amount, index) =>
-    tableTotal + (isPeriodReceived(table, index) ? amount : 0), 0), 0) ?? 0)
+  sheetTotal + table.items.filter(isItemVisible).reduce((itemTotal, item) => itemTotal + item.periods.reduce((periodTotal, period, index) =>
+    periodTotal + (isPeriodReceived(table, index) ? period.amount : 0), 0), 0), 0) ?? 0)
 const totalAvailable = computed(() => totalReceived.value - actualSpent.value + totalLoanBudget.value - totalLoanSpent.value)
 const totalRemaining = computed(() => totalBudget.value - totalSpent.value)
 const actualSpent = computed(() => currentItems.value.reduce((sum, item) => sum + itemSpentBySource(item, 'actual'), 0))
@@ -403,6 +407,22 @@ function loadReceivedPeriods(): Record<string, boolean> {
   } catch {
     return {}
   }
+}
+
+function loadRemovedItems(): Record<string, true> {
+  try {
+    return JSON.parse(localStorage.getItem(REMOVED_ITEMS_KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+}
+
+function saveRemovedItems() {
+  localStorage.setItem(REMOVED_ITEMS_KEY, JSON.stringify(removedItems.value))
+}
+
+function isItemVisible(item: BudgetItem) {
+  return removedItems.value[transactionKey(item)] !== true
 }
 
 function loadLoans(): BudgetLoan[] {
@@ -498,8 +518,26 @@ function setPeriodReceived(table: BudgetTable, index: number, received: boolean)
 
 function selectTable(id: string) {
   selectedTableId.value = id
-  selectedItemId.value = selectedSheet.value?.tables.find((table) => table.id === id)?.items[0]?.id ?? ''
+  selectedItemId.value = selectedSheet.value?.tables.find((table) => table.id === id)?.items.find(isItemVisible)?.id ?? ''
   formMessage.value = ''
+}
+
+function removeBudgetItem(item: BudgetItem) {
+  if (!window.confirm(`ลบรายการ “${item.name}” หรือไม่? รายการค่าใช้จ่ายและสิทธิ์เงินยืมของรายการนี้จะถูกลบด้วย`)) return
+  const key = transactionKey(item)
+  removedItems.value[key] = true
+  transactions.value = transactions.value.filter((transaction) => transaction.itemId !== key)
+  loans.value = loans.value.map((loan) => ({
+    ...loan,
+    allocations: loan.allocations.map((allocation) => ({
+      ...allocation,
+      itemIds: allocation.itemIds.filter((itemId) => itemId !== item.id),
+    })),
+  }))
+  saveRemovedItems()
+  saveTransactions()
+  saveLoans()
+  selectedItemId.value = selectedTable.value?.items.find(isItemVisible)?.id ?? ''
 }
 
 function loanTableName(tableId: string) {
@@ -645,7 +683,11 @@ function itemProgress(item: BudgetItem) {
 }
 
 function tableGrossBudget(table: BudgetTable) {
-  return table.items.reduce((sum, item) => sum + item.amount, 0) || table.summary.amount
+  return table.items.filter(isItemVisible).reduce((sum, item) => sum + item.amount, 0)
+}
+
+function tablePeriodBudget(table: BudgetTable, index: number) {
+  return table.items.filter(isItemVisible).reduce((sum, item) => sum + (item.periods[index]?.amount ?? 0), 0)
 }
 
 function tableLoanAmount(table: BudgetTable) {
@@ -657,7 +699,7 @@ function tableBudget(table: BudgetTable) {
 }
 
 function tableAvailableRemaining(table: BudgetTable) {
-  const receivedRemaining = table.items.reduce((sum, item) =>
+  const receivedRemaining = table.items.filter(isItemVisible).reduce((sum, item) =>
     sum + itemReceivedBudget(item) - itemSpentBySource(item, 'actual'), 0)
   const loanRemainingAmount = loans.value.reduce((sum, loan) => {
     const allocation = loan.allocations.find((candidate) => candidate.tableId === table.id)
@@ -739,7 +781,7 @@ watch(selectedSheetName, () => {
 watch(selectedSheet, (sheet) => {
   loanAllocations.value = {}
   selectedTableId.value = sheet?.tables[0]?.id ?? ''
-  selectedItemId.value = sheet?.tables[0]?.items[0]?.id ?? ''
+  selectedItemId.value = sheet?.tables[0]?.items.find(isItemVisible)?.id ?? ''
 })
 
 watch(selectedItem, (item) => {
@@ -854,8 +896,11 @@ h1,h2,h3,p { margin: 0; }
 .panel-heading h2,.detail-header h2 { margin-top: .25rem; font-size: 1rem; }
 .item-count { padding: .35rem .6rem; border-radius: 999px; color: #5c6a83; background: #f2f5fa; font-size: .7rem; font-weight: 700; }
 .item-list { display: flex; flex-direction: column; }
-.item-card { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: .75rem; width: 100%; padding: 1rem 1.5rem; text-align: left; border: 0; border-bottom: 1px solid #edf0f5; background: white; cursor: pointer; }
+.item-card { position: relative; width: 100%; border-bottom: 1px solid #edf0f5; background: white; }
+.item-main { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: .75rem; width: 100%; padding: 1rem 3rem 1rem 1.5rem; text-align: left; border: 0; background: transparent; cursor: pointer; }
 .item-card:hover,.item-card.active { background: #f7f9ff; }
+.item-remove { position: absolute; top: .65rem; right: .65rem; width: 28px; height: 28px; border: 0; border-radius: 8px; background: #fff2f3; color: #b64d58; font-size: 1rem; cursor: pointer; }
+.item-remove:hover { background: #ffe4e7; }
 .item-card.active::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--blue); }
 .item-index { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; background: #f2f5fa; color: #8791a5; font-size: .68rem; font-weight: 700; }
 .item-copy,.item-money { display: flex; flex-direction: column; min-width: 0; }
@@ -937,6 +982,6 @@ h1,h2,h3,p { margin: 0; }
 @media (max-width: 1500px) { .summary-strip,.toolbar,.table-tabs,.loan-panel,.content-grid { margin-inline: 1.25rem; } }
 @media (max-width: 1050px) { .table-tabs { grid-template-columns: repeat(2, 1fr); } .summary-strip { grid-template-columns: 1.4fr repeat(2, 1fr); } .summary-stat:nth-last-child(-n+2) { min-height: 86px; } .content-grid { grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr); } }
 @media (max-width: 780px) { .loan-form,.loan-form--multi,.loan-allocation { grid-template-columns: 1fr; } .loan-allocation-total { align-items: start; } .loan-items--nested { grid-template-columns: 1fr; } .loan-items,.loan-list { grid-template-columns: 1fr; } .loan-form .loan-submit { grid-column: 1 / -1; } .topbar { align-items: flex-start; padding: 1rem; } .brand p { display: none; } .upload-button { padding: .65rem; font-size: .75rem; } .summary-strip,.toolbar,.table-tabs,.loan-panel,.content-grid { margin-inline: .8rem; } .summary-strip { grid-template-columns: repeat(2, 1fr); } .file-summary { grid-column: 1 / -1; min-height: 90px; } .summary-stat { min-height: 86px; padding: 1rem; } .summary-stat strong { font-size: 1.1rem; } .content-grid { grid-template-columns: 1fr; } .detail-panel { position: static; } }
-@media (max-width: 540px) { .brand-mark { width: 38px; height: 38px; } .brand h1 { max-width: 170px; font-size: .95rem; } .upload-button svg { display: none; } .toolbar { align-items: center; } .toolbar-title h2 { font-size: 1.05rem; } .sheet-picker { gap: .35rem; } .sheet-picker span { display: none; } .sheet-picker select { min-width: 135px; max-width: 155px; font-size: .75rem; } .table-tabs { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: .3rem; } .table-tab { flex: 0 0 82%; scroll-snap-align: start; } .summary-stat { padding: .8rem .7rem; } .summary-stat span { font-size: .68rem; } .summary-stat strong { font-size: .95rem; } .summary-stat strong::after { display: block; margin-top: .15rem; } .item-card { grid-template-columns: 30px minmax(0, 1fr); padding: 1rem; } .item-index { width: 28px; height: 28px; } .item-money { grid-column: 2; align-items: start; } .item-money small { display: none; } .progress-track { grid-column: 2; } }
+@media (max-width: 540px) { .brand-mark { width: 38px; height: 38px; } .brand h1 { max-width: 170px; font-size: .95rem; } .upload-button svg { display: none; } .toolbar { align-items: center; } .toolbar-title h2 { font-size: 1.05rem; } .sheet-picker { gap: .35rem; } .sheet-picker span { display: none; } .sheet-picker select { min-width: 135px; max-width: 155px; font-size: .75rem; } .table-tabs { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: .3rem; } .table-tab { flex: 0 0 82%; scroll-snap-align: start; } .summary-stat { padding: .8rem .7rem; } .summary-stat span { font-size: .68rem; } .summary-stat strong { font-size: .95rem; } .summary-stat strong::after { display: block; margin-top: .15rem; } .item-main { grid-template-columns: 30px minmax(0, 1fr); padding: 1rem 2.8rem 1rem 1rem; } .item-index { width: 28px; height: 28px; } .item-money { grid-column: 2; align-items: start; } .item-money small { display: none; } .progress-track { grid-column: 2; } }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior: auto !important; transition: none !important; animation-duration: .01ms !important; } }
 </style>
