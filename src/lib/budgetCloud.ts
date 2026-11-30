@@ -52,7 +52,7 @@ export function clearBudgetState() {
   budgetState = emptyBudgetState()
 }
 
-export function clearLegacyBudgetStorage(supabaseUrl?: string) {
+export function clearLegacyBudgetStorage() {
   try {
     for (const key of [
       'mook-budget:transactions:v1',
@@ -63,10 +63,6 @@ export function clearLegacyBudgetStorage(supabaseUrl?: string) {
       'mook-budget:cloud-user:v1',
     ]) {
       localStorage.removeItem(key)
-    }
-    if (supabaseUrl) {
-      const projectRef = new URL(supabaseUrl).hostname.split('.')[0]
-      if (projectRef) localStorage.removeItem(`sb-${projectRef}-auth-token`)
     }
   } catch {
     // Browser storage may be unavailable; app data remains in Supabase.

@@ -5,7 +5,7 @@ import router from './router'
 import { registerSW } from 'virtual:pwa-register'
 import { clearLegacyBudgetStorage } from './lib/budgetCloud'
 
-clearLegacyBudgetStorage(import.meta.env.VITE_SUPABASE_URL?.trim())
+clearLegacyBudgetStorage()
 
 // Register service worker with auto-update
 const updateSW = registerSW({
