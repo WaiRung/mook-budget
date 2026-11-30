@@ -322,7 +322,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5h14v-5" /></svg>
         เลือกไฟล์ Excel
       </label>
-      <small class="upload-note">รองรับไฟล์ .xlsx · ข้อมูลค่าใช้จ่ายเก็บไว้ในเบราว์เซอร์นี้</small>
+      <small class="upload-note">รองรับไฟล์ .xlsx · ข้อมูลซิงก์กับบัญชีและแคชในเบราว์เซอร์</small>
     </section>
   </main>
 </template>
@@ -331,13 +331,14 @@
 import readXlsxFile, { readSheetNames } from 'read-excel-file'
 import { computed, ref, watch } from 'vue'
 import { parseBudgetSheet, type ExcelRow } from '../lib/excelParser'
+import { budgetStorageKeys, notifyBudgetStateChanged } from '../lib/budgetCloud'
 import type { BudgetItem, BudgetLoan, BudgetLoanAllocation, BudgetSheet, BudgetTable, ExpenseTransaction, FundingSource } from '../types/accounting'
 
-const STORAGE_KEY = 'mook-budget:transactions:v1'
-const CACHE_KEY = 'mook-budget:workbook-cache:v1'
-const PERIODS_KEY = 'mook-budget:period-receipts:v1'
-const LOANS_KEY = 'mook-budget:loans:v1'
-const REMOVED_ITEMS_KEY = 'mook-budget:removed-items:v1'
+const STORAGE_KEY = budgetStorageKeys.transactions
+const CACHE_KEY = budgetStorageKeys.workbook
+const PERIODS_KEY = budgetStorageKeys.receivedPeriods
+const LOANS_KEY = budgetStorageKeys.loans
+const REMOVED_ITEMS_KEY = budgetStorageKeys.removedItems
 
 interface WorkbookCache {
   fileName: string
@@ -419,6 +420,7 @@ function loadRemovedItems(): Record<string, true> {
 
 function saveRemovedItems() {
   localStorage.setItem(REMOVED_ITEMS_KEY, JSON.stringify(removedItems.value))
+  notifyBudgetStateChanged()
 }
 
 function isItemVisible(item: BudgetItem) {
@@ -439,6 +441,7 @@ function loadLoans(): BudgetLoan[] {
 
 function saveLoans() {
   localStorage.setItem(LOANS_KEY, JSON.stringify(loans.value))
+  notifyBudgetStateChanged()
 }
 
 function saveWorkbookCache() {
@@ -450,6 +453,7 @@ function saveWorkbookCache() {
   }
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(cache))
+    notifyBudgetStateChanged()
   } catch {
     console.warn('ไม่สามารถเก็บแคช Excel ในเบราว์เซอร์ได้')
   }
@@ -465,6 +469,7 @@ function loadTransactions(): ExpenseTransaction[] {
 
 function saveTransactions() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions.value))
+  notifyBudgetStateChanged()
 }
 
 async function readWorkbook(blob: Blob, name: string) {
@@ -511,6 +516,7 @@ function setPeriodReceived(table: BudgetTable, index: number, received: boolean)
   receivedPeriods.value[periodReceiptKey(table, index)] = received
   try {
     localStorage.setItem(PERIODS_KEY, JSON.stringify(receivedPeriods.value))
+    notifyBudgetStateChanged()
   } catch {
     console.warn('ไม่สามารถเก็บสถานะงวดในเบราว์เซอร์ได้')
   }

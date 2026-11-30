@@ -23,6 +23,14 @@
 
 > ระบบใช้ค่าที่ Excel บันทึกไว้ล่าสุด หากสูตรยังไม่ถูกคำนวณ ควรเปิดและบันทึกไฟล์ด้วย Excel ก่อนนำเข้า
 
+## Supabase
+
+สร้างตารางและ policy โดยรัน `supabase/setup.sql` ใน Supabase SQL Editor ตาราง `user_budget_data` เก็บข้อมูลของผู้ใช้ที่ล็อกอินแยกตาม `user_id` และเปิดใช้ Row Level Security หาก Data API ปิดการเปิดเผยตารางอัตโนมัติ ให้ตรวจว่า schema `public` เปิดใช้งานใน Data API settings
+
+ไฟล์ `src/lib/supabase.ts` สร้าง client เมื่อมี `VITE_SUPABASE_URL` และ `VITE_SUPABASE_PUBLISHABLE_KEY` ใน `.env.local` เท่านั้น ห้ามใช้ `service_role` key ในแอปฝั่งเบราว์เซอร์
+
+แอปรองรับสมัคร/เข้าสู่ระบบด้วยอีเมลและรหัสผ่าน ข้อมูลใน `localStorage` เดิมจะถามก่อนนำเข้าบัญชี และแอปซิงก์ state ของบัญชีไปยังตารางนี้หลังมีการเปลี่ยนแปลง ตั้งค่า Email provider, Site URL และ Redirect URLs ใน Supabase Auth ให้ครอบคลุม URL ที่ใช้พัฒนาและ deploy
+
 ## การพัฒนา
 
 ```bash
@@ -36,4 +44,4 @@ npm run dev
 npm run build
 ```
 
-ข้อมูลใช้จ่ายจัดเก็บเฉพาะในเครื่อง ไม่ได้แก้ไขไฟล์ Excel ต้นฉบับ
+ข้อมูลใช้จ่ายซิงก์กับบัญชี Supabase และแคชในเบราว์เซอร์ ไม่ได้แก้ไขไฟล์ Excel ต้นฉบับ
