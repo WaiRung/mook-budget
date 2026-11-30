@@ -322,7 +322,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5h14v-5" /></svg>
         เลือกไฟล์ Excel
       </label>
-      <small class="upload-note">รองรับไฟล์ .xlsx · ข้อมูลซิงก์กับบัญชีและแคชในเบราว์เซอร์</small>
+      <small class="upload-note">รองรับไฟล์ .xlsx · ข้อมูลบันทึกใน Supabase</small>
     </section>
   </main>
 </template>
@@ -331,14 +331,8 @@
 import readXlsxFile, { readSheetNames } from 'read-excel-file'
 import { computed, ref, watch } from 'vue'
 import { parseBudgetSheet, type ExcelRow } from '../lib/excelParser'
-import { budgetStorageKeys, notifyBudgetStateChanged } from '../lib/budgetCloud'
+import { readBudgetState, setBudgetStatePart } from '../lib/budgetCloud'
 import type { BudgetItem, BudgetLoan, BudgetLoanAllocation, BudgetSheet, BudgetTable, ExpenseTransaction, FundingSource } from '../types/accounting'
-
-const STORAGE_KEY = budgetStorageKeys.transactions
-const CACHE_KEY = budgetStorageKeys.workbook
-const PERIODS_KEY = budgetStorageKeys.receivedPeriods
-const LOANS_KEY = budgetStorageKeys.loans
-const REMOVED_ITEMS_KEY = budgetStorageKeys.removedItems
 
 interface WorkbookCache {
   fileName: string
@@ -347,7 +341,7 @@ interface WorkbookCache {
   cachedAt: string
 }
 
-const cachedWorkbook = loadWorkbookCache()
+const cachedWorkbook = readBudgetState().workbook as WorkbookCache | null
 const sheets = ref<BudgetSheet[]>(cachedWorkbook?.sheets ?? [])
 const selectedSheetName = ref(cachedWorkbook?.selectedSheetName ?? '')
 const selectedTableId = ref('')
@@ -355,10 +349,10 @@ const selectedItemId = ref('')
 const fileName = ref(cachedWorkbook?.fileName ?? '')
 const loading = ref(false)
 const error = ref('')
-const transactions = ref<ExpenseTransaction[]>(loadTransactions())
-const receivedPeriods = ref<Record<string, boolean>>(loadReceivedPeriods())
+const transactions = ref<ExpenseTransaction[]>(readBudgetState().transactions as ExpenseTransaction[])
+const receivedPeriods = ref<Record<string, boolean>>(readBudgetState().receivedPeriods)
 const loans = ref<BudgetLoan[]>(loadLoans())
-const removedItems = ref<Record<string, true>>(loadRemovedItems())
+const removedItems = ref<Record<string, true>>(readBudgetState().removedItems)
 const transactionFundingSource = ref<FundingSource>('actual')
 const selectedLoanId = ref('')
 const loanAllocations = ref<Record<string, { amount: number | ''; itemIds: string[] }>>({})
@@ -393,34 +387,8 @@ const selectedTransactions = computed(() => selectedItem.value
   ? transactions.value.filter((transaction) => transaction.itemId === transactionKey(selectedItem.value!))
   : [])
 
-function loadWorkbookCache(): WorkbookCache | null {
-  try {
-    const value = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null') as WorkbookCache | null
-    return value?.sheets?.length ? value : null
-  } catch {
-    return null
-  }
-}
-
-function loadReceivedPeriods(): Record<string, boolean> {
-  try {
-    return JSON.parse(localStorage.getItem(PERIODS_KEY) ?? '{}')
-  } catch {
-    return {}
-  }
-}
-
-function loadRemovedItems(): Record<string, true> {
-  try {
-    return JSON.parse(localStorage.getItem(REMOVED_ITEMS_KEY) ?? '{}')
-  } catch {
-    return {}
-  }
-}
-
 function saveRemovedItems() {
-  localStorage.setItem(REMOVED_ITEMS_KEY, JSON.stringify(removedItems.value))
-  notifyBudgetStateChanged()
+  setBudgetStatePart('removedItems', removedItems.value)
 }
 
 function isItemVisible(item: BudgetItem) {
@@ -429,7 +397,7 @@ function isItemVisible(item: BudgetItem) {
 
 function loadLoans(): BudgetLoan[] {
   try {
-    const value = JSON.parse(localStorage.getItem(LOANS_KEY) ?? '[]') as BudgetLoan[]
+    const value = readBudgetState().loans as BudgetLoan[]
     return value.map((loan) => ({
       ...loan,
       allocations: loan.allocations?.length ? loan.allocations : loan.tableId ? [{ tableId: loan.tableId, itemIds: loan.itemIds ?? [], amount: loan.amount }] : [],
@@ -440,8 +408,7 @@ function loadLoans(): BudgetLoan[] {
 }
 
 function saveLoans() {
-  localStorage.setItem(LOANS_KEY, JSON.stringify(loans.value))
-  notifyBudgetStateChanged()
+  setBudgetStatePart('loans', loans.value)
 }
 
 function saveWorkbookCache() {
@@ -451,25 +418,11 @@ function saveWorkbookCache() {
     selectedSheetName: selectedSheetName.value,
     cachedAt: new Date().toISOString(),
   }
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(cache))
-    notifyBudgetStateChanged()
-  } catch {
-    console.warn('ไม่สามารถเก็บแคช Excel ในเบราว์เซอร์ได้')
-  }
-}
-
-function loadTransactions(): ExpenseTransaction[] {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
-  } catch {
-    return []
-  }
+  setBudgetStatePart('workbook', cache)
 }
 
 function saveTransactions() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions.value))
-  notifyBudgetStateChanged()
+  setBudgetStatePart('transactions', transactions.value)
 }
 
 async function readWorkbook(blob: Blob, name: string) {
@@ -496,7 +449,6 @@ async function readWorkbook(blob: Blob, name: string) {
   }
 }
 
-
 async function handleUpload(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -514,12 +466,7 @@ function isPeriodReceived(table: BudgetTable, index: number) {
 
 function setPeriodReceived(table: BudgetTable, index: number, received: boolean) {
   receivedPeriods.value[periodReceiptKey(table, index)] = received
-  try {
-    localStorage.setItem(PERIODS_KEY, JSON.stringify(receivedPeriods.value))
-    notifyBudgetStateChanged()
-  } catch {
-    console.warn('ไม่สามารถเก็บสถานะงวดในเบราว์เซอร์ได้')
-  }
+  setBudgetStatePart('receivedPeriods', receivedPeriods.value)
 }
 
 function selectTable(id: string) {

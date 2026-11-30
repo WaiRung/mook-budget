@@ -14,22 +14,6 @@
     </section>
   </main>
 
-  <main v-else-if="session && migrationState" class="auth-shell">
-    <section class="auth-card">
-      <div class="brand-mark" aria-hidden="true">฿</div>
-      <h1>พบข้อมูลงบประมาณในอุปกรณ์นี้</h1>
-      <p>นำเข้าข้อมูลนี้ไปยัง {{ session.user.email }} หรือเริ่มบัญชีด้วยข้อมูลว่าง</p>
-      <button class="primary-button" type="button" :disabled="busy" @click="finishFirstSync(migrationState)">
-        นำเข้าข้อมูลจากอุปกรณ์นี้
-      </button>
-      <button class="secondary-button" type="button" :disabled="busy" @click="finishFirstSync(emptyBudgetState())">
-        เริ่มด้วยข้อมูลว่าง
-      </button>
-      <p v-if="authMessage" class="form-message" role="alert">{{ authMessage }}</p>
-      <button class="text-button" type="button" :disabled="busy" @click="signOut">ออกจากระบบ</button>
-    </section>
-  </main>
-
   <main v-else-if="session && cloudError" class="auth-shell">
     <section class="auth-card">
       <div class="brand-mark" aria-hidden="true">฿</div>
@@ -90,13 +74,11 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Session } from '@supabase/supabase-js'
 import {
   BUDGET_STATE_CHANGED,
-  clearLocalBudgetState,
+  clearBudgetState,
   emptyBudgetState,
-  getLocalBudgetUserId,
-  hasLocalBudgetData,
   normalizeBudgetState,
-  readLocalBudgetState,
-  writeLocalBudgetState,
+  readBudgetState,
+  setBudgetState,
   type BudgetState,
 } from './lib/budgetCloud'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
@@ -105,7 +87,6 @@ const session = ref<Session | null>(null)
 const initializing = ref(true)
 const dataLoading = ref(false)
 const budgetReady = ref(false)
-const migrationState = ref<BudgetState | null>(null)
 const cloudError = ref('')
 const authMode = ref<'signin' | 'signup'>('signin')
 const email = ref('')
@@ -163,18 +144,9 @@ async function loadUserBudget(userId: string, generation: number) {
     if (generation !== loadGeneration || activeUserId !== userId) return
 
     if (data) {
-      writeLocalBudgetState(normalizeBudgetState(data.state), userId)
-      migrationState.value = null
+      setBudgetState(normalizeBudgetState(data.state))
       budgetReady.value = true
       syncStatus.value = 'saved'
-      return
-    }
-
-    const localOwnerId = getLocalBudgetUserId()
-    if (localOwnerId && localOwnerId !== userId) clearLocalBudgetState()
-    const localState = readLocalBudgetState()
-    if (hasLocalBudgetData(localState)) {
-      migrationState.value = localState
       return
     }
 
@@ -182,21 +154,13 @@ async function loadUserBudget(userId: string, generation: number) {
     const saveError = await queueBudgetSave(userId, emptyState)
     if (generation !== loadGeneration || activeUserId !== userId) return
     if (saveError) throw new Error(saveError)
-    writeLocalBudgetState(emptyState, userId)
-    migrationState.value = null
+    setBudgetState(emptyState)
     budgetReady.value = true
     syncStatus.value = 'saved'
   } catch (error) {
     if (generation === loadGeneration && activeUserId === userId) {
-      if (getLocalBudgetUserId() === userId) {
-        cloudError.value = ''
-        budgetReady.value = true
-        syncStatus.value = 'error'
-        syncLabel.value = 'ออฟไลน์ · ใช้แคช'
-        authMessage.value = formatError(error)
-      } else {
-        cloudError.value = formatError(error)
-      }
+      clearBudgetState()
+      cloudError.value = formatError(error)
     }
   } finally {
     if (generation === loadGeneration && activeUserId === userId) dataLoading.value = false
@@ -211,16 +175,14 @@ function handleAuthStateChange(nextSession: Session | null) {
     return
   }
 
-  const hadActiveUser = Boolean(activeUserId)
   activeUserId = nextUserId
   loadGeneration += 1
   budgetReady.value = false
-  migrationState.value = null
+  clearBudgetState()
   cloudError.value = ''
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = undefined
 
-  if (hadActiveUser) clearLocalBudgetState()
   if (!nextUserId) {
     dataLoading.value = false
     initializing.value = false
@@ -250,7 +212,7 @@ async function syncNow(userId = activeUserId) {
   saveTimer = undefined
   syncStatus.value = 'saving'
   syncLabel.value = 'กำลังซิงก์…'
-  const error = await queueBudgetSave(userId, readLocalBudgetState())
+  const error = await queueBudgetSave(userId, readBudgetState())
   if (activeUserId !== userId) return
   if (error) {
     syncStatus.value = 'error'
@@ -261,24 +223,6 @@ async function syncNow(userId = activeUserId) {
     syncLabel.value = 'ซิงก์แล้ว'
     authMessage.value = ''
   }
-}
-
-async function finishFirstSync(state: BudgetState) {
-  const userId = activeUserId
-  if (!userId) return
-  busy.value = true
-  authMessage.value = ''
-  const error = await queueBudgetSave(userId, normalizeBudgetState(state))
-  if (error) {
-    authMessage.value = error
-  } else if (activeUserId === userId) {
-    writeLocalBudgetState(state, userId)
-    migrationState.value = null
-    budgetReady.value = true
-    syncStatus.value = 'saved'
-    syncLabel.value = 'ซิงก์แล้ว'
-  }
-  busy.value = false
 }
 
 async function retryCloudLoad() {
@@ -330,7 +274,7 @@ async function signOut() {
     saveTimer = undefined
     syncStatus.value = 'saving'
     syncLabel.value = 'กำลังซิงก์…'
-    const saveError = await queueBudgetSave(userId, readLocalBudgetState())
+    const saveError = await queueBudgetSave(userId, readBudgetState())
     if (saveError) {
       syncStatus.value = 'error'
       syncLabel.value = 'ซิงก์ไม่สำเร็จ'
